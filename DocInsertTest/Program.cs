@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security;
 using System.Text;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -19,12 +20,16 @@ namespace DocInsertTest
             //Configure ARIA API URLs
             string tokenUrl = "https://master-ae.vic.com:44333/tokenservice/connect/token";
             string baseUrl = "https://master-ae:55370/fhir/r4";
-
-            string clientId = "c8f6cdaf-b492-4958-a75a-9a3730c05e01";
+            //TODO Replace here with your own client id and secret
+            //===================================
+            string clientId = "1d36584e-1ea2-45c4-bede-ea690fcaeafa";
             string clientSecret = "GatewayScripts_Varian!2026";
             string scopes = "system/ActivityDefinition.rs system/AllergyIntolerance.cruds system/AllergyIntolerance.rs system/Appointment.cruds system/Appointment.rs system/AuditEvent.c system/AuditEvent.cruds system/BodyStructure.rs system/CarePlan.rs system/CareTeam.cruds system/CareTeam.rs system/ChargeItem.cruds system/ChargeItem.rs system/Condition.cruds system/Condition.rs system/Device.rs system/DocumentReference.cruds system/DocumentReference.rs system/Group.rs system/HealthcareService.rs system/Location.rs system/Observation.rs system/Organization.rs system/Patient.cruds system/Patient.rs system/Practitioner.cruds system/Practitioner.rs system/Procedure.rs system/ServiceRequest.rs system/Task.cruds system/Task.rs system/ValueSet.rs user/ActivityDefinition.rs user/AllergyIntolerance.cruds user/AllergyIntolerance.rs user/Appointment.cruds user/Appointment.rs user/AuditEvent.c user/AuditEvent.cruds user/BodyStructure.rs user/CarePlan.rs user/CareTeam.cruds user/CareTeam.rs user/ChargeItem.cruds user/ChargeItem.rs user/Condition.cruds user/Condition.rs user/Device.rs user/DocumentReference.cruds user/DocumentReference.rs user/Group.rs user/HealthcareService.rs user/Location.rs user/Observation.rs user/Organization.rs user/Patient.cruds user/Patient.rs user/Practitioner.cruds user/Practitioner.rs user/Procedure.rs user/ServiceRequest.rs user/Task.cruds user/Task.rs user/ValueSet.rs";
-
-            using (var client = new HttpClient())
+            var handler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true
+            };
+            using (var client = new HttpClient(handler))
             {
                 Dictionary<string, string> credentials = new Dictionary<string, string>();
                 credentials.Add("grant_type", "client_credentials");
@@ -66,13 +71,15 @@ namespace DocInsertTest
                 {
                     Console.WriteLine($"  - {type}");
                 }
-
-                string filePath = @"C:\Users\mschmidt.VIC\Documents\testPrint1.pdf";
-                string docType = validDocTypes.FirstOrDefault() ?? "Consult"; // Use first valid type or fallback
+                //TODO Replace here your own document 
+                //===================================
+                string filePath = @"C:\Users\mschmidt\Documents\testreport1.pdf";
+                string docType = "Treatment Plan Report";
+                string docCode = validDocTypes.FirstOrDefault(v => v.Value == docType).Key ?? "1"; // Use first valid type or fallback
                 string docCategory = "Patient Document"; // Document class - e.g., "Patient Document", "Progress Note", "PDF", etc.
 
                 Console.WriteLine($"\nUsing document type: {docType}");
-                var docRef = CreateDocumentReference(patientFhirId, filePath, docType, docCategory, orgFhirId);
+                var docRef = CreateDocumentReference(patientFhirId, filePath, docCode, docType, docCategory, orgFhirId);
 
                 PostDocumentReference(baseUrl, client, docRef);
 
@@ -88,9 +95,9 @@ namespace DocInsertTest
             return JObject.Parse(patientResult)["entry"][0]["resource"]["id"].ToString();
         }
 
-        private static List<string> GetValidDocumentTypes(string baseUrl, HttpClient client, string publisher)
+        private static Dictionary<string, string> GetValidDocumentTypes(string baseUrl, HttpClient client, string publisher)
         {
-            var documentTypes = new List<string>();
+            var documentTypes = new Dictionary<string, string>();
             try
             {
                 string valueSetUrl = $"{baseUrl}/ValueSet/$expand?url=http://varian.com/fhir/ValueSet/documentreference-type&publisher={publisher}";
@@ -100,16 +107,16 @@ namespace DocInsertTest
 
                 if (response.Result.IsSuccessStatusCode)
                 {
+
                     var valueSetJson = JObject.Parse(result);
-                    var expansion = valueSetJson["expansion"];
-                    if (expansion != null && expansion["contains"] != null)
+                    foreach (var entry in valueSetJson["entry"])
                     {
-                        foreach (var item in expansion["contains"])
+                        var expansion = entry["resource"]["expansion"];
+                        if (expansion != null && expansion["contains"] != null)
                         {
-                            var code = item["code"]?.ToString();
-                            if (!string.IsNullOrEmpty(code))
+                            foreach (var item in expansion["contains"])
                             {
-                                documentTypes.Add(code);
+                                documentTypes.Add(item["code"]?.ToString(), item["display"]?.ToString());
                             }
                         }
                     }
@@ -128,7 +135,8 @@ namespace DocInsertTest
             return documentTypes;
         }
 
-        private static DocumentReference CreateDocumentReference(string patientFhirId, string filePath, string documentType, string documentCategory, string documentLocation)
+
+        private static DocumentReference CreateDocumentReference(string patientFhirId, string filePath, string docCode, string documentType, string documentCategory, string documentLocation)
         {
             byte[] fileBytes = File.ReadAllBytes(filePath);
             string base64Content = Convert.ToBase64String(fileBytes);
@@ -161,7 +169,7 @@ namespace DocInsertTest
                         new Coding
                         {
                             System = "http://varian.com/fhir/CodeSystem/documentreference-type",
-                            Code = documentType,
+                            Code = docCode,
                             Display = documentType
                         }
                     }
@@ -220,6 +228,11 @@ namespace DocInsertTest
 
             if (response.Result.IsSuccessStatusCode)
             {
+                if (String.IsNullOrEmpty(result))
+                {
+                    Console.WriteLine("No Result Text");
+                    return String.Empty;
+                }
                 var responseJson = JObject.Parse(result);
                 return responseJson["id"].ToString();
             }
